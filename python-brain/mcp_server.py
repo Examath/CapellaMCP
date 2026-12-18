@@ -325,7 +325,8 @@ async def list_tools() -> list[Tool]:
                 "properties": {
                     "source_function_name": {"type": "string", "description": "[REQUIRED] Source function name"},
                     "target_function_name": {"type": "string", "description": "[REQUIRED] Target function name"},
-                    "name": {"type": "string", "description": "[REQUIRED] Exchange display name"}
+                    "name": {"type": "string", "description": "[REQUIRED] Exchange display name"},
+                    "layer": {"type": "string", "enum": ["OA", "SA", "LA", "PA"], "description": "Optional: layer to look both functions up in (names or ids; must be unique there). Use it once transitions have copied function names into several layers. Default searches SA, then LA, then PA by exact name."}
                 }
             }
         ),
@@ -337,7 +338,8 @@ async def list_tools() -> list[Tool]:
                 "properties": {
                     "source_component_name": {"type": "string", "description": "[REQUIRED] Source component name"},
                     "target_component_name": {"type": "string", "description": "[REQUIRED] Target component name"},
-                    "name": {"type": "string", "description": "[REQUIRED] Exchange name"}
+                    "name": {"type": "string", "description": "[REQUIRED] Exchange name"},
+                    "layer": {"type": "string", "enum": ["SA", "LA", "PA"], "description": "Optional: layer to look both components up in. Use SA for system-level exchanges between the system and actors (needed once SA names also exist in LA). Default searches LA, then SA, then PA."}
                 }
             }
         ),
@@ -375,12 +377,17 @@ async def list_tools() -> list[Tool]:
         ),
         Tool(
             name="create_scenario",
-            description="[VALIDATION] Create an Exchange Scenario [ES] under a Capability.",
+            description=(
+                "Create an empty scenario under a capability (SA Capability, OA Operational Capability or LA/PA "
+                "Capability Realization). Then add_lifeline, add_message, and create_scenario_diagram to show it."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
-                    "capabilityName": {"type": "string", "description": "[REQUIRED] Target Capability name"},
-                    "scenarioName": {"type": "string", "description": "[REQUIRED] Scenario name"}
+                    "capabilityName": {"type": "string", "description": "[REQUIRED] Capability name or id"},
+                    "scenarioName": {"type": "string", "description": "[REQUIRED] Scenario name"},
+                    "kind": {"type": "string", "enum": ["exchange", "functional", "interface", "interaction"], "description": "exchange (default; Capella [ES]: actors/components exchanging component or functional exchanges), functional ([FS]: functions exchanging functional exchanges), interface ([IS]), interaction (OA; default in OA)"},
+                    "layer": {"type": "string", "enum": ["OA", "SA", "LA", "PA"], "description": "Optional layer to find the capability in"}
                 }
             }
         ),
@@ -580,6 +587,373 @@ async def list_tools() -> list[Tool]:
                 "required": ["element_name"]
             }
         ),
+        # ── GENERIC ELEMENT ACCESS (added 2026-12-14, Claude Opus 5.5) ──
+        # Elements are found by exact name or by id. Parts are skipped unless type="Part".
+        # If a name matches several elements, the error lists them with ids; pass layer/type or the id.
+        Tool(
+            name="find_elements",
+            description=(
+                "[READ-ONLY] Search the model by partial name (case-insensitive) and/or element type. "
+                "Returns name, type, layer, id and owner for up to 100 matches. Type matches the class or any "
+                "supertype, e.g. 'AbstractFunction', 'Component', 'State', 'Scenario', 'Requirement'."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Part of the name to search for"},
+                    "layer": {"type": "string", "enum": ["OA", "SA", "LA", "PA", "EPBS", "WHOLE"], "description": "Optional layer to search; default whole model"},
+                    "type": {"type": "string", "description": "Optional element type (class name or supertype)"}
+                }
+            }
+        ),
+        Tool(
+            name="get_element",
+            description=(
+                "[READ-ONLY] Full detail of one element: type, layer, id, owner path, set attributes "
+                "(incl. description), references (incl. derived ones like incoming/outgoing exchanges, "
+                "allocations, realizations), owned children, and the elements that reference it."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "element_name": {"type": "string", "description": "[REQUIRED] Exact name or id"},
+                    "layer": {"type": "string", "enum": ["OA", "SA", "LA", "PA", "EPBS", "WHOLE"], "description": "Optional layer, to disambiguate"},
+                    "type": {"type": "string", "description": "Optional type, to disambiguate"}
+                },
+                "required": ["element_name"]
+            }
+        ),
+        Tool(
+            name="rename_element",
+            description="Rename any element. Renaming a component also renames its Parts that had the same name.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "element_name": {"type": "string", "description": "[REQUIRED] Current exact name or id"},
+                    "new_name": {"type": "string", "description": "[REQUIRED] New name"},
+                    "layer": {"type": "string", "enum": ["OA", "SA", "LA", "PA", "EPBS", "WHOLE"], "description": "Optional layer, to disambiguate"},
+                    "type": {"type": "string", "description": "Optional type, to disambiguate"}
+                },
+                "required": ["element_name", "new_name"]
+            }
+        ),
+        Tool(
+            name="set_property",
+            description=(
+                "Set any editable property of an element. Attributes take text: booleans (true/false), numbers and "
+                "enum literals are converted; 'description' takes HTML or plain text, 'summary' plain text. "
+                "Non-containment references take the target's name or id. operation: set (default), add or remove "
+                "(for multi-valued properties), clear. The error for an unknown property lists the valid ones. "
+                "Owned children cannot be set here; use create_element."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "element_name": {"type": "string", "description": "[REQUIRED] Exact name or id"},
+                    "property": {"type": "string", "description": "[REQUIRED] Property name, e.g. description, summary, kind, visibleInDoc"},
+                    "value": {"type": "string", "description": "New value (text, or target name/id for references)"},
+                    "layer": {"type": "string", "enum": ["OA", "SA", "LA", "PA", "EPBS", "WHOLE"], "description": "Optional layer, to disambiguate the element"},
+                    "operation": {"type": "string", "enum": ["set", "add", "remove", "clear"], "description": "Default set"}
+                },
+                "required": ["element_name", "property"]
+            }
+        ),
+        Tool(
+            name="create_element",
+            description=(
+                "[GENERIC - USE WHEN NO SPECIFIC TOOL EXISTS] Create an element of any Capella type (EClass name, "
+                "e.g. OperationalEntity, OperationalActivity, OperationalCapability, StateMachine, Region, State, Mode, "
+                "StateTransition, ExchangeItem, Class, Requirement). Prefer the specific create_* tools where they exist: "
+                "they also add diagram views and Arcadia links. Components get a Part automatically. "
+                "Unknown or ambiguous types return suggestions (use 'prefix:Type' to disambiguate). "
+                "The element is not added to diagrams; links between elements are set with set_property. "
+                "Names repeat across a model (every project has a 'Default Region' in the System State Machine), so "
+                "pass ids from find_elements/get_element as parent when in doubt. With no parent, generic catch-all "
+                "slots are never used."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "type": {"type": "string", "description": "[REQUIRED] Element type (EClass name)"},
+                    "name": {"type": "string", "description": "Name of the new element"},
+                    "parent": {"type": "string", "description": "Owner's exact name or id. If blank, the first suitable owner in 'layer' is used"},
+                    "layer": {"type": "string", "enum": ["OA", "SA", "LA", "PA", "EPBS", "WHOLE"], "description": "Layer for the parent lookup / default owner"},
+                    "feature": {"type": "string", "description": "Owner's containment property, only if the owner has several slots for this type"}
+                },
+                "required": ["type"]
+            }
+        ),
+        # ── READING DIAGRAMS, CAPABILITIES, REQUIREMENTS, STATES, SCENARIOS (added 2026-12-18) ──
+        Tool(
+            name="list_diagrams",
+            description=(
+                "[READ-ONLY] List the model's diagrams with their type code (SDFB, SAB, ES, FS, MSM, MCB...), "
+                "layer and owning element. Filter by layer, type (code or part of the type name) and owner."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "layer": {"type": "string", "enum": ["OA", "SA", "LA", "PA", "EPBS"], "description": "Optional layer"},
+                    "type": {"type": "string", "description": "Optional diagram code or part of the type name, e.g. SDFB, ES, 'State Machine'"},
+                    "target": {"type": "string", "description": "Optional: only diagrams owned by this element (name or id)"}
+                }
+            }
+        ),
+        Tool(
+            name="read_diagram",
+            description=(
+                "[READ-ONLY] What a diagram shows: each element (with the container it is drawn in, and whether "
+                "it is hidden) and each edge (exchange, link) with its two ends. For scenario diagrams use "
+                "read_scenario instead, for the order of messages."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "[REQUIRED] Diagram name (exact, or a unique part of it)"}
+                },
+                "required": ["name"]
+            }
+        ),
+        Tool(
+            name="read_capability",
+            description=(
+                "[READ-ONLY] A capability with everything linked to it: description, pre/post-conditions, missions, "
+                "involved actors, involved functions, functional chains (functions and exchanges), scenarios, "
+                "include/extend/generalisation links, available-in states, realizations, traced requirements and "
+                "diagrams. With no name, lists all capabilities."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Capability name or id; blank lists all"},
+                    "layer": {"type": "string", "enum": ["OA", "SA", "LA", "PA"], "description": "Optional layer"}
+                }
+            }
+        ),
+        Tool(
+            name="read_mission",
+            description="[READ-ONLY] A mission with its capabilities (and their actors and scenarios), actors, requirements and diagrams. With no name, lists all missions.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Mission name or id; blank lists all"}
+                }
+            }
+        ),
+        Tool(
+            name="read_requirements",
+            description=(
+                "[READ-ONLY] Requirements (Requirements VP, and legacy Capella requirements) with id, title, text, "
+                "type, module path, attributes and trace links to model elements and other requirements. "
+                "Filter by text, by traced element, and by module. Returns up to 100 by default."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Text to find in the requirement id, title or text"},
+                    "element": {"type": "string", "description": "Only requirements traced to this element (name or id)"},
+                    "module": {"type": "string", "description": "Part of the module/folder path"},
+                    "limit": {"type": "string", "description": "Maximum number returned (default 100, at most 500)"}
+                }
+            }
+        ),
+        Tool(
+            name="read_state_machine",
+            description=(
+                "[READ-ONLY] A state machine: regions, states and modes (entry/do/exit, available functions, "
+                "invariant, nested regions) and transitions (from, to, triggers, guard, effects). Name the state "
+                "machine or the component that owns it. With no name, lists all state machines."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "State machine or owning component name or id; blank lists all"},
+                    "layer": {"type": "string", "enum": ["OA", "SA", "LA", "PA"], "description": "Optional layer"}
+                }
+            }
+        ),
+        Tool(
+            name="read_scenario",
+            description=(
+                "[READ-ONLY] A scenario: kind, lifelines and what they represent, then every step in order, "
+                "numbered: messages (from, to, exchange invoked, exchange items), alt/opt/loop/par blocks with their "
+                "operands, guards and end, states/modes/functions on lifelines, and references to other scenarios. "
+                "The scenario editing tools take these step numbers. With no name, lists all scenarios."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Scenario name or id; blank lists all"},
+                    "layer": {"type": "string", "enum": ["OA", "SA", "LA", "PA"], "description": "Optional layer"}
+                }
+            }
+        ),
+        # ── DATA FLOW DIAGRAMS AND SCENARIO EDITING (added 2026-12-18) ──
+        Tool(
+            name="create_data_flow_diagram",
+            description=(
+                "Create a data flow diagram: System Data Flow Blank [SDFB] in SA, or LDFB/PDFB/OAIB in LA/PA/OA, "
+                "showing the given functions and the functional exchanges between them, inserted with Capella's own "
+                "tools (ports, nesting and styles as by hand). Give the name of an existing data flow diagram to add to "
+                "it: its own owner and layer are used, the layout is kept, and with no functions given only the "
+                "missing exchanges are added. New views may land away from the others; arrange them in Capella. "
+                "On a capability's diagram, the shown functions are also involved in the capability."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Diagram name; default '[SDFB] <owner name>'"},
+                    "functions": {"type": "string", "description": "Function names or ids, comma-separated. Default for a new diagram: the capability's involved functions, or all leaf functions under the owner; for an existing diagram: none (adds missing exchanges only)"},
+                    "target": {"type": "string", "description": "Owner of a new diagram: a function or a capability (name or id). Default: the layer's root function. Ignored when adding to an existing diagram"},
+                    "layer": {"type": "string", "enum": ["OA", "SA", "LA", "PA"], "description": "Default SA"},
+                    "include_exchanges": {"type": "string", "enum": ["true", "false"], "description": "Show the functional exchanges between shown functions (default true)"}
+                }
+            }
+        ),
+        Tool(
+            name="add_lifeline",
+            description=(
+                "Add a lifeline to a scenario, to the right of the existing ones: an actor or component (exchange "
+                "and interface scenarios), or a function (functional scenarios). It is also involved in the "
+                "scenario's capability if it was not."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "scenario": {"type": "string", "description": "[REQUIRED] Scenario name or id"},
+                    "element": {"type": "string", "description": "[REQUIRED] Actor, component or function name or id, in the scenario's layer"}
+                },
+                "required": ["scenario", "element"]
+            }
+        ),
+        Tool(
+            name="add_message",
+            description=(
+                "Add a message between two lifelines of a scenario, at the end or before a given step (numbers as "
+                "read_scenario shows them; before a block's 'end' step puts it inside the block). Give the exchange "
+                "it carries (component exchange, functional exchange) and the message takes its name; warns if the "
+                "exchange runs the other way. Refused if it would cross a block border. Scenario diagrams update "
+                "automatically."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "scenario": {"type": "string", "description": "[REQUIRED] Scenario name or id"},
+                    "from": {"type": "string", "description": "[REQUIRED] Sending lifeline (its name or the represented element's name)"},
+                    "to": {"type": "string", "description": "[REQUIRED] Receiving lifeline"},
+                    "exchange": {"type": "string", "description": "Exchange to invoke (name or id). Strongly preferred"},
+                    "name": {"type": "string", "description": "Message name; required if no exchange is given"},
+                    "kind": {"type": "string", "enum": ["async", "sync"], "description": "async (default) or sync (with a return message)"},
+                    "before_step": {"type": "string", "description": "Insert before this step number (from read_scenario); default at the end"}
+                },
+                "required": ["scenario", "from", "to"]
+            }
+        ),
+        Tool(
+            name="create_scenario_diagram",
+            description=(
+                "Create the diagram for a scenario ([ES], [FS], [IS] or OA scenario, by the scenario's kind), or "
+                "refresh and open it if it exists. Scenario diagrams always show all of the scenario's lifelines "
+                "and messages."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "scenario": {"type": "string", "description": "[REQUIRED] Scenario name or id"},
+                    "name": {"type": "string", "description": "Diagram name; default '[ES] <scenario name>'"}
+                },
+                "required": ["scenario"]
+            }
+        ),
+        # ── SCENARIO STEP EDITING AND DIAGRAM REMOVAL (added 2026-12-18) ──
+        Tool(
+            name="add_state_or_function",
+            description=(
+                "Put a state or mode, or a function, on a scenario lifeline at a point in the scenario (Capella's "
+                "State/Mode and Allocated Function tools). A function must be allocated to the lifeline's component."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "scenario": {"type": "string", "description": "[REQUIRED] Scenario name or id"},
+                    "lifeline": {"type": "string", "description": "[REQUIRED] Lifeline (its name or the represented element's name)"},
+                    "element": {"type": "string", "description": "[REQUIRED] State, mode or function name or id"},
+                    "before_step": {"type": "string", "description": "Insert before this step number; default at the end"}
+                },
+                "required": ["scenario", "lifeline", "element"]
+            }
+        ),
+        Tool(
+            name="add_block",
+            description=(
+                "Wrap scenario steps first_step..last_step in a combined fragment (alt, opt, loop, par...), with one "
+                "operand per branch and a guard on each. With no steps, adds an empty block at the end; fill it with "
+                "before_step = its end step. Refused if a message or activation would cross the block's border."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "scenario": {"type": "string", "description": "[REQUIRED] Scenario name or id"},
+                    "operator": {"type": "string", "enum": ["alt", "opt", "loop", "par", "critical", "neg", "assert", "strict", "seq", "ignore", "consider"], "description": "[REQUIRED] Block kind"},
+                    "first_step": {"type": "string", "description": "First step inside the block"},
+                    "last_step": {"type": "string", "description": "Last step inside the block (default first_step)"},
+                    "guards": {"type": "string", "description": "Operand guards in order, separated by |, e.g. 'HV Success | HV Fail'"},
+                    "operand_starts": {"type": "string", "description": "Step numbers where the 2nd, 3rd... operands start, comma-separated"},
+                    "lifelines": {"type": "string", "description": "Lifelines to cover, comma-separated; default the span of lifelines used inside"}
+                },
+                "required": ["scenario", "operator"]
+            }
+        ),
+        Tool(
+            name="delete_scenario_step",
+            description=(
+                "Delete one step of a scenario (number from read_scenario), using Capella's delete. A message goes "
+                "with its activation (a sync call with its return); deleting a block keeps its steps; deleting an "
+                "operand (not the first) joins its steps to the operand before it. Later steps are renumbered."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "scenario": {"type": "string", "description": "[REQUIRED] Scenario name or id"},
+                    "step": {"type": "string", "description": "[REQUIRED] Step number"}
+                },
+                "required": ["scenario", "step"]
+            }
+        ),
+        Tool(
+            name="move_scenario_step",
+            description=(
+                "Move a scenario step to just before another step. A message moves with its activation and return; "
+                "a block with its contents. Moving a block's 'end' step, or an operand step, moves only that border, "
+                "to grow or shrink the block or operand. Refused if it would break nesting."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "scenario": {"type": "string", "description": "[REQUIRED] Scenario name or id"},
+                    "step": {"type": "string", "description": "[REQUIRED] Step number to move"},
+                    "before_step": {"type": "string", "description": "Step number to move it before; default the end"}
+                },
+                "required": ["scenario", "step"]
+            }
+        ),
+        Tool(
+            name="remove_from_diagram",
+            description=(
+                "Take elements off a diagram without changing the model: remove (default; functions and functional "
+                "exchanges via Capella's own Insert/Remove services, other elements with their attached edges), "
+                "hide, or show (reveal hidden ones). Not for scenario diagrams, which always show the whole scenario."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "diagram": {"type": "string", "description": "[REQUIRED] Diagram name (exact, or a unique part)"},
+                    "elements": {"type": "string", "description": "[REQUIRED] Element names or ids on the diagram, comma-separated"},
+                    "mode": {"type": "string", "enum": ["remove", "hide", "show"], "description": "Default remove"}
+                },
+                "required": ["diagram", "elements"]
+            }
+        ),
         # ── STANDARDS & GUIDELINES ──────────────────────────────────────
         Tool(
             name="get_modeling_standards",
@@ -636,6 +1010,7 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
             if hands is None:
                 gateway = JavaGateway(gateway_parameters=GatewayParameters(port=25333))
                 hands = gateway.entry_point
+                control_layer = None  # rebuild against the new gateway (e.g. after Capella restart)
             result = hands.ping()
             total_ms = (time.time() - start_time) * 1000
             dummy_java = {"duration_ms": 1, "lock_ms": 0, "logic_ms": 1, "refresh_ms": 0}

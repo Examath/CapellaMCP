@@ -92,6 +92,33 @@ TOOL_LAYER_MAP: Dict[str, ArchitectureLayer] = {
     "list_sessions":    ArchitectureLayer.GENERAL,
     "get_model_info":   ArchitectureLayer.GENERAL,
     "refresh_diagrams": ArchitectureLayer.GENERAL,
+
+    # Generic element access (added 2026-12-14): read-only tools are GENERAL,
+    # edits are CROSS_LAYER because they work on any layer.
+    "find_elements":    ArchitectureLayer.GENERAL,
+    "get_element":      ArchitectureLayer.GENERAL,
+    "rename_element":   ArchitectureLayer.CROSS_LAYER,
+    "set_property":     ArchitectureLayer.CROSS_LAYER,
+    "create_element":   ArchitectureLayer.CROSS_LAYER,
+
+    # Reading and scenario/data-flow editing (added 2026-12-18)
+    "list_diagrams":            ArchitectureLayer.GENERAL,
+    "read_diagram":             ArchitectureLayer.GENERAL,
+    "read_capability":          ArchitectureLayer.GENERAL,
+    "read_mission":             ArchitectureLayer.GENERAL,
+    "read_requirements":        ArchitectureLayer.GENERAL,
+    "read_state_machine":       ArchitectureLayer.GENERAL,
+    "read_scenario":            ArchitectureLayer.GENERAL,
+    "create_scenario":          ArchitectureLayer.CROSS_LAYER,
+    "add_lifeline":             ArchitectureLayer.CROSS_LAYER,
+    "add_message":              ArchitectureLayer.CROSS_LAYER,
+    "create_data_flow_diagram": ArchitectureLayer.CROSS_LAYER,
+    "create_scenario_diagram":  ArchitectureLayer.CROSS_LAYER,
+    "add_state_or_function":    ArchitectureLayer.CROSS_LAYER,
+    "add_block":                ArchitectureLayer.CROSS_LAYER,
+    "delete_scenario_step":     ArchitectureLayer.CROSS_LAYER,
+    "move_scenario_step":       ArchitectureLayer.CROSS_LAYER,
+    "remove_from_diagram":      ArchitectureLayer.CROSS_LAYER,
 }
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -195,6 +222,7 @@ DEPENDENCY_KEY_MAP: Dict[str, List[str]] = {
 DIAGRAM_TOOLS = frozenset({
     "create_sab_diagram", "create_lab_diagram",
     "create_pab_diagram", "refresh_diagram", "refresh_diagrams",
+    "create_data_flow_diagram", "create_scenario_diagram", "remove_from_diagram",
 })
 
 # Required arguments per tool — enforced by Validator, not MCP JSON Schema.
@@ -234,5 +262,19 @@ REQUIRED_ARGS_MAP: Dict[str, List[str]] = {
     "create_pa_hardware_module":            ["diagram_name", "node_name"],
     "validate_model":                       [],
     "execute_batch":                        ["commands"],
+    "get_element":                          ["element_name"],
+    "rename_element":                       ["element_name", "new_name"],
+    "set_property":                         ["element_name", "property"],
+    "create_element":                       ["type"],
+    "read_diagram":                         ["name"],
+    "create_scenario":                      ["capabilityName", "scenarioName"],
+    "add_lifeline":                         ["scenario", "element"],
+    "add_message":                          ["scenario", "from", "to"],
+    "create_scenario_diagram":              ["scenario"],
+    "add_state_or_function":                ["scenario", "lifeline", "element"],
+    "add_block":                            ["scenario", "operator"],
+    "delete_scenario_step":                 ["scenario", "step"],
+    "move_scenario_step":                   ["scenario", "step"],
+    "remove_from_diagram":                  ["diagram", "elements"],
 }
 

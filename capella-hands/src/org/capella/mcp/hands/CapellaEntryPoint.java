@@ -16,6 +16,11 @@ public class CapellaEntryPoint {
     private final TraceabilityDelegator traceabilityDelegator = new TraceabilityDelegator();
     private final ValidationDelegator validationDelegator = new ValidationDelegator();
     private final ModelCleanupDelegator modelCleanupDelegator = new ModelCleanupDelegator();
+    private final ElementDelegator elementDelegator = new ElementDelegator();
+    private final DiagramReadDelegator diagramReadDelegator = new DiagramReadDelegator();
+    private final ModelReadDelegator modelReadDelegator = new ModelReadDelegator();
+    private final ScenarioDelegator scenarioDelegator = new ScenarioDelegator();
+    private final DiagramEditDelegator diagramEditDelegator = new DiagramEditDelegator();
 
     private interface DelegatorCall {
         String call();
@@ -44,7 +49,7 @@ public class CapellaEntryPoint {
 
         // Return a structured JSON string
         return String.format("{\"tool\": \"%s\", \"duration_ms\": %d, \"lock_ms\": %d, \"logic_ms\": %d, \"refresh_ms\": %d, \"result\": \"%s\"}", 
-            toolName, totalDuration, lockMs, logicMs, refreshMs, safeResult.replace("\"", "\\\"").replace("\n", "\\n"));
+            toolName, totalDuration, lockMs, logicMs, refreshMs, safeResult.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"));
     }
 
     // ── BATCH MODE ────────────────────────────────────────────────────────────
@@ -443,6 +448,11 @@ public class CapellaEntryPoint {
         return timedExecute("create_component_exchange", () -> interconnectivityDelegator.createComponentExchange(sourceComponentName, targetComponentName, exchangeName));
     }
 
+    /** layer: SA, LA or PA picks which layer both endpoints are looked up in; blank keeps the old LA-first search. */
+    public String createComponentExchange(String sourceComponentName, String targetComponentName, String exchangeName, String layer) {
+        return timedExecute("create_component_exchange", () -> interconnectivityDelegator.createComponentExchange(sourceComponentName, targetComponentName, exchangeName, layer));
+    }
+
     public String createPhysicalLink(String sourceNodeName, String targetNodeName, String linkName) {
         return timedExecute("create_physical_link", () -> interconnectivityDelegator.createPhysicalLink(sourceNodeName, targetNodeName, linkName));
     }
@@ -518,8 +528,13 @@ public class CapellaEntryPoint {
         return timedExecute("create_mission", () -> traceabilityDelegator.create_mission(name, capabilityName));
     }
 
+    /**
+     * Original two-argument form, kept for existing callers. Now creates an exchange scenario
+     * through {@link ScenarioDelegator} (the old implementation used a factory method that does
+     * not exist and a scenario kind the ES diagram rejects).
+     */
     public String createScenario(String capabilityName, String scenarioName) {
-        return timedExecute("create_scenario", () -> traceabilityDelegator.create_scenario(capabilityName, scenarioName));
+        return createScenario(capabilityName, scenarioName, "", "");
     }
 
     // --- High-level workflows ---
@@ -553,5 +568,128 @@ public class CapellaEntryPoint {
     public String markAsDeprecated(String elementName) {
         return timedExecute("mark_as_deprecated",
             () -> modelCleanupDelegator.markAsDeprecated(elementName));
+    }
+
+    // ── Generic element access (added 2026-12-14, Claude Opus 5.5) ─────────────
+
+    public String getElement(String key, String layer, String type) {
+        return timedExecute("get_element", () -> elementDelegator.getElement(key, layer, type));
+    }
+
+    public String findElements(String query, String layer, String type) {
+        return timedExecute("find_elements", () -> elementDelegator.findElements(query, layer, type));
+    }
+
+    public String renameElement(String key, String newName, String layer, String type) {
+        return timedExecute("rename_element", () -> elementDelegator.renameElement(key, newName, layer, type));
+    }
+
+    public String setProperty(String key, String property, String value, String layer, String operation) {
+        return timedExecute("set_property", () -> elementDelegator.setProperty(key, property, value, layer, operation));
+    }
+
+    public String createElement(String type, String name, String parent, String layer, String feature) {
+        return timedExecute("create_element", () -> elementDelegator.createElement(type, name, parent, layer, feature));
+    }
+
+    // --- Diagram, model and scenario reading/editing (added 2026-12-18, Claude Opus 5.5) ---
+
+    /** Lists diagrams, filtered by layer, diagram type/code and owner. */
+    public String listDiagrams(String layer, String type, String target) {
+        return timedExecute("list_diagrams", () -> diagramReadDelegator.listDiagrams(layer, type, target));
+    }
+
+    /** Reads which elements and edges a diagram shows. */
+    public String readDiagram(String name) {
+        return timedExecute("read_diagram", () -> diagramReadDelegator.readDiagram(name));
+    }
+
+    /** Reads a capability with its missions, actors, functions, chains, scenarios and requirements. */
+    public String readCapability(String name, String layer) {
+        return timedExecute("read_capability", () -> modelReadDelegator.readCapability(name, layer));
+    }
+
+    /** Reads a mission with its capabilities and actors. */
+    public String readMission(String name) {
+        return timedExecute("read_mission", () -> modelReadDelegator.readMission(name));
+    }
+
+    /** Reads requirements with their attributes and trace links. */
+    public String readRequirements(String query, String element, String module, String limit) {
+        return timedExecute("read_requirements", () -> modelReadDelegator.readRequirements(query, element, module, limit));
+    }
+
+    /** Reads a state machine's regions, states/modes and transitions. */
+    public String readStateMachine(String name, String layer) {
+        return timedExecute("read_state_machine", () -> modelReadDelegator.readStateMachine(name, layer));
+    }
+
+    /** Reads a scenario's lifelines and ordered steps. */
+    public String readScenario(String name, String layer) {
+        return timedExecute("read_scenario", () -> modelReadDelegator.readScenario(name, layer));
+    }
+
+    /** Creates a functional exchange, looking the functions up in one layer. */
+    public String createFunctionalExchange(String sourceFunctionName, String targetFunctionName, String exchangeName,
+            String layer) {
+        return timedExecute("create_functional_exchange", () -> interconnectivityDelegator
+                .createFunctionalExchange(sourceFunctionName, targetFunctionName, exchangeName, layer));
+    }
+
+    /** Creates or extends a data flow diagram (SDFB/LDFB/PDFB/OAIB). */
+    public String createDataFlowDiagram(String name, String functions, String target, String layer,
+            String includeExchanges) {
+        return timedExecute("create_data_flow_diagram", () -> diagramDelegator
+                .createDataFlowDiagram(name, functions, target, layer, includeExchanges));
+    }
+
+    /** Creates a scenario of a given kind under a capability. */
+    public String createScenario(String capability, String name, String kind, String layer) {
+        return timedExecute("create_scenario", () -> scenarioDelegator.createScenario(capability, name, kind, layer));
+    }
+
+    /** Adds a lifeline to a scenario. */
+    public String addLifeline(String scenario, String element) {
+        return timedExecute("add_lifeline", () -> scenarioDelegator.addLifeline(scenario, element));
+    }
+
+    /** Adds a message between two lifelines of a scenario. */
+    public String addMessage(String scenario, String from, String to, String exchange, String name, String kind,
+            String beforeStep) {
+        return timedExecute("add_message", () -> scenarioDelegator.addMessage(scenario, from, to, exchange, name, kind,
+                beforeStep));
+    }
+
+    /** Puts a state/mode or function on a scenario lifeline. */
+    public String addStateOrFunction(String scenario, String lifeline, String element, String beforeStep) {
+        return timedExecute("add_state_or_function",
+                () -> scenarioDelegator.addStateOrFunction(scenario, lifeline, element, beforeStep));
+    }
+
+    /** Wraps scenario steps in an alt/opt/loop/par... block. */
+    public String addBlock(String scenario, String operator, String firstStep, String lastStep, String guards,
+            String operandStarts, String lifelines) {
+        return timedExecute("add_block", () -> scenarioDelegator.addBlock(scenario, operator, firstStep, lastStep,
+                guards, operandStarts, lifelines));
+    }
+
+    /** Deletes one step from a scenario. */
+    public String deleteScenarioStep(String scenario, String step) {
+        return timedExecute("delete_scenario_step", () -> scenarioDelegator.deleteScenarioStep(scenario, step));
+    }
+
+    /** Moves a scenario step before another step. */
+    public String moveScenarioStep(String scenario, String step, String beforeStep) {
+        return timedExecute("move_scenario_step", () -> scenarioDelegator.moveScenarioStep(scenario, step, beforeStep));
+    }
+
+    /** Removes, hides or reveals elements on a diagram without changing the model. */
+    public String removeFromDiagram(String diagram, String elements, String mode) {
+        return timedExecute("remove_from_diagram", () -> diagramEditDelegator.removeFromDiagram(diagram, elements, mode));
+    }
+
+    /** Creates (or refreshes and opens) a scenario's diagram. */
+    public String createScenarioDiagram(String scenario, String name) {
+        return timedExecute("create_scenario_diagram", () -> scenarioDelegator.createScenarioDiagram(scenario, name));
     }
 }

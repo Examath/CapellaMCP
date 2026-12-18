@@ -209,6 +209,154 @@ public class DiagramDelegator {
         }
     }
 
+    // ── Data flow diagrams (added 2026-12-18, Claude Opus 5.5) ─────────────────
+
+    /** Data flow diagram description per layer. */
+    private static final java.util.Map<String, String> DATA_FLOW_DESCRIPTIONS = new java.util.HashMap<>();
+    static {
+        DATA_FLOW_DESCRIPTIONS.put("OA", "Operational Activity Interaction Blank");
+        DATA_FLOW_DESCRIPTIONS.put("SA", "System Data Flow Blank");
+        DATA_FLOW_DESCRIPTIONS.put("LA", "Logical Data Flow Blank");
+        DATA_FLOW_DESCRIPTIONS.put("PA", "Physical Data Flow Blank");
+    }
+
+    /**
+     * Creates a data flow diagram (SDFB in SA; LDFB, PDFB or OAIB in the other layers) showing the
+     * given functions and the functional exchanges between them, or adds to an existing one.
+     *
+     * <p>If a diagram with the given name exists, it is extended: its own owner and layer are used
+     * (so functions added to a capability's diagram are involved in that capability, as Capella's
+     * Insert tool does), the existing layout is kept, and with no functions given only the missing
+     * exchanges between the functions already shown are added.</p>
+     *
+     * @param diagramName      diagram name; blank gives "[SDFB] &lt;owner name&gt;"
+     * @param functionNames    function names or ids, separated by commas or new lines. Blank: for a new
+     *                         diagram, the capability's involved functions or all leaf functions under the
+     *                         owner; for an existing diagram, none (exchanges only)
+     * @param targetName       owner of a new diagram: a function or capability name/id; blank uses the
+     *                         layer's root function. Ignored for an existing diagram
+     * @param layer            OA, SA (default), LA or PA; for an existing diagram, taken from the diagram
+     * @param includeExchanges "false" to leave exchanges out; anything else shows them
+     * @return SUCCESS/ERROR text
+     */
+    public String createDataFlowDiagram(String diagramName, String functionNames, String targetName,
+            String layer, String includeExchanges) {
+        Session session = SessionHelper.getActiveSession();
+        if (session == null) return "ERROR: No active session.";
+        final String[] result = new String[1];
+        ExecutionHelper.runSafe(() -> {
+            try {
+                org.polarsys.capella.core.data.capellamodeller.Project project = ModelHelper.findProject(session);
+                String note = "";
+
+                // ── An existing diagram decides its own owner and layer ──
+                org.eclipse.sirius.diagram.DDiagram existing = ElementDelegator.isBlank(diagramName) ? null
+                        : org.capella.mcp.hands.utils.DiagramServices.getAbstractDDiagram(session, diagramName.trim());
+                String lyr;
+                EObject target;
+                if (existing != null) {
+                    String existingDesc = DiagramReadDelegator.descriptionName(existing.getDescription());
+                    lyr = null;
+                    for (java.util.Map.Entry<String, String> e : DATA_FLOW_DESCRIPTIONS.entrySet()) {
+                        if (e.getValue().equals(existingDesc)) lyr = e.getKey();
+                    }
+                    if (lyr == null) {
+                        result[0] = "ERROR: '" + diagramName.trim() + "' is a " + existingDesc
+                                + ", not a data flow diagram. This tool only creates or adds to data flow diagrams.";
+                        return;
+                    }
+                    target = existing instanceof org.eclipse.sirius.diagram.DSemanticDiagram
+                            ? ((org.eclipse.sirius.diagram.DSemanticDiagram) existing).getTarget() : null;
+                    if (target == null) { result[0] = "ERROR: '" + diagramName.trim() + "' has no owner."; return; }
+                    if (!ElementDelegator.isBlank(targetName) && !targetName.trim().equals(ModelQuery.name(target))
+                            && !targetName.trim().equals(ElementDelegator.idOf(target))) {
+                        note = " (The diagram belongs to " + ElementDelegator.label(target) + "; target was ignored.)";
+                    }
+                } else {
+                    lyr = ElementDelegator.isBlank(layer) ? "SA" : layer.trim().toUpperCase();
+                    if (!DATA_FLOW_DESCRIPTIONS.containsKey(lyr)) { result[0] = "ERROR: layer must be OA, SA, LA or PA."; return; }
+                    EObject layerRoot = ElementDelegator.layerRoot(project, lyr);
+                    if (layerRoot == null) { result[0] = "ERROR: Layer " + lyr + " not found."; return; }
+                    if (ElementDelegator.isBlank(targetName)) {
+                        target = rootFunction(layerRoot);
+                        if (target == null) { result[0] = "ERROR: No root function in " + lyr + "."; return; }
+                    } else {
+                        EObject[] found = new EObject[1];
+                        String err = ElementDelegator.resolveOne(project, targetName.trim(), lyr, "", found);
+                        if (err != null) { result[0] = err; return; }
+                        target = found[0];
+                        if (!ElementDelegator.isOfType(target, "AbstractFunction")
+                                && !ElementDelegator.isOfType(target, "AbstractCapability")) {
+                            result[0] = "ERROR: A data flow diagram belongs to a function or a capability, not a "
+                                    + target.eClass().getName() + ".";
+                            return;
+                        }
+                    }
+                }
+                String descName = DATA_FLOW_DESCRIPTIONS.get(lyr);
+
+                // ── Functions to show ──
+                java.util.List<EObject> functions = new java.util.ArrayList<>();
+                if (ElementDelegator.isBlank(functionNames)) {
+                    if (existing == null) {
+                        if (ElementDelegator.isOfType(target, "AbstractCapability")) {
+                            functions.addAll(ModelQuery.refs(target, "involvedAbstractFunctions"));
+                        } else {
+                            for (EObject o : ElementDelegator.iterate(target)) {
+                                if (o != target && ElementDelegator.isOfType(o, "AbstractFunction")
+                                        && ModelQuery.refs(o, "ownedFunctions").isEmpty()) functions.add(o);
+                            }
+                        }
+                        if (functions.isEmpty()) {
+                            result[0] = "ERROR: No functions to show. Pass function names.";
+                            return;
+                        }
+                    }
+                } else {
+                    java.util.List<String> errors = new java.util.ArrayList<>();
+                    for (String n : functionNames.split("[,\\n]")) {
+                        if (n.trim().isEmpty()) continue;
+                        EObject[] found = new EObject[1];
+                        String err = ElementDelegator.resolveOne(project, n.trim(), lyr, "AbstractFunction", found);
+                        if (err != null) errors.add(err.replaceFirst("^ERROR: ", ""));
+                        else if (!ElementDelegator.isOfType(found[0], "AbstractFunction"))
+                            errors.add(ElementDelegator.label(found[0]) + " is not a function");
+                        else if (!functions.contains(found[0])) functions.add(found[0]);
+                    }
+                    if (!errors.isEmpty()) { result[0] = "ERROR: " + String.join(" | ", errors); return; }
+                }
+
+                RepresentationDescription desc = existing != null ? existing.getDescription()
+                        : DiagramHelper.findDescription(session, target, descName);
+                if (desc == null) {
+                    result[0] = "ERROR: '" + descName + "' is not available on " + ElementDelegator.label(target)
+                            + ". Check the viewpoint is active.";
+                    return;
+                }
+                String name = ElementDelegator.isBlank(diagramName)
+                        ? "[" + DiagramReadDelegator.code(descName) + "] " + ModelQuery.name(target)
+                        : diagramName.trim();
+                boolean exchanges = !"false".equalsIgnoreCase(includeExchanges == null ? "" : includeExchanges.trim());
+                result[0] = new org.capella.mcp.hands.diagram.DataFlowDiagramBuilder(
+                        session, target, desc, name, functions, exchanges).build() + note;
+            } catch (Exception e) {
+                e.printStackTrace();
+                result[0] = "ERROR: " + ElementDelegator.msg(e);
+            }
+        });
+        return result[0];
+    }
+
+    /** The layer's root function: the first function in its function package. */
+    private static EObject rootFunction(EObject layerRoot) {
+        EObject pkg = ModelQuery.ref(layerRoot, "ownedFunctionPkg");
+        if (pkg == null) return null;
+        for (EObject c : pkg.eContents()) {
+            if (ElementDelegator.isOfType(c, "AbstractFunction")) return c;
+        }
+        return null;
+    }
+
     // ── Refresh a named diagram ────────────────────────────────────────────────
 
     /** Forces a refresh of a specific diagram by name. */

@@ -135,7 +135,7 @@ async def test_create_functional_exchange(mock_capella_hands):
 
     assert "SUCCESS" in result[0].text
     mock_capella_hands.createFunctionalExchange.assert_called_once_with(
-        "Set Target Temperature", "Calculate Heating Required", "user target obj"
+        "Set Target Temperature", "Calculate Heating Required", "user target obj", ""
     )
 
 @pytest.mark.asyncio
@@ -150,7 +150,7 @@ async def test_create_component_exchange(mock_capella_hands):
 
     assert "SUCCESS" in result[0].text
     mock_capella_hands.createComponentExchange.assert_called_once_with(
-        "Homeowner", "System", "user input path"
+        "Homeowner", "System", "user input path", ""  # 4th arg: optional layer (blank = LA-first search)
     )
 
 @pytest.mark.asyncio
@@ -570,3 +570,91 @@ async def test_batch_session_state_update(mock_capella_hands):
     result = await call_tool("create_system_actor", {"name": "Pilot"})
     assert "PREREQUISITE NOT MET" in result[0].text
     assert "already exists" in result[0].text
+
+
+# ── READING AND SCENARIO/DATA FLOW TOOLS (added 2026-12-18, Claude Opus 5.5) ──
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool,java,args,expected", [
+    ("list_diagrams", "listDiagrams", {"layer": "SA", "type": "SDFB"}, ("SA", "SDFB", "")),
+    ("read_diagram", "readDiagram", {"name": "[SDFB] Root"}, ("[SDFB] Root",)),
+    ("read_capability", "readCapability", {"name": "Race"}, ("Race", "")),
+    ("read_mission", "readMission", {}, ("",)),
+    ("read_requirements", "readRequirements", {"query": "voltage", "limit": 50}, ("voltage", "", "", "50")),
+    ("read_state_machine", "readStateMachine", {"name": "BMS", "layer": "SA"}, ("BMS", "SA")),
+    ("read_scenario", "readScenario", {"name": "Charge"}, ("Charge", "")),
+])
+async def test_read_tools_map_to_java(mock_capella_hands, tool, java, args, expected):
+    """Each read tool calls its Java method with the arguments in order, blanks as "" and numbers as text."""
+    getattr(mock_capella_hands, java).return_value = '{"tool": "%s", "result": "{}"}' % tool
+    await call_tool(tool, args)
+    getattr(mock_capella_hands, java).assert_called_once_with(*expected)
+
+
+@pytest.mark.asyncio
+async def test_read_tool_errors_do_not_lock_out(mock_capella_hands):
+    """Not-found answers from read tools must never trigger the 3-failure lockout."""
+    mock_capella_hands.readScenario.return_value = "ERROR: No Scenario named 'X'."
+    for _ in range(4):
+        result = await call_tool("read_scenario", {"name": "X"})
+    assert "ABORT" not in result[0].text
+    assert "No Scenario named" in result[0].text
+
+
+@pytest.mark.asyncio
+async def test_create_scenario_with_kind(mock_capella_hands):
+    mock_capella_hands.createScenario.return_value = "SUCCESS: Created FUNCTIONAL scenario 'S1'."
+    result = await call_tool("create_scenario", {"capabilityName": "Race", "scenarioName": "S1", "kind": "functional"})
+    assert "SUCCESS" in result[0].text
+    mock_capella_hands.createScenario.assert_called_once_with("Race", "S1", "functional", "")
+
+
+@pytest.mark.asyncio
+async def test_add_message_arguments(mock_capella_hands):
+    mock_capella_hands.addMessage.return_value = "SUCCESS: Added async message 1 'Cell voltages'."
+    result = await call_tool("add_message", {"scenario": "S1", "from": "BMS", "to": "System",
+                                             "exchange": "Cell voltages"})
+    assert "SUCCESS" in result[0].text
+    mock_capella_hands.addMessage.assert_called_once_with("S1", "BMS", "System", "Cell voltages", "", "", "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool,java,args,expected", [
+    ("add_message", "addMessage", {"scenario": "S1", "from": "A", "to": "B", "name": "m", "before_step": 3},
+     ("S1", "A", "B", "", "m", "", "3")),
+    ("add_state_or_function", "addStateOrFunction", {"scenario": "S1", "lifeline": "Controller", "element": "Drive"},
+     ("S1", "Controller", "Drive", "")),
+    ("add_block", "addBlock", {"scenario": "S1", "operator": "alt", "first_step": "6", "last_step": "12",
+                               "guards": "HV Success | HV Fail", "operand_starts": "9"},
+     ("S1", "alt", "6", "12", "HV Success | HV Fail", "9", "")),
+    ("delete_scenario_step", "deleteScenarioStep", {"scenario": "S1", "step": 4}, ("S1", "4")),
+    ("move_scenario_step", "moveScenarioStep", {"scenario": "S1", "step": "4", "before_step": "2"}, ("S1", "4", "2")),
+    ("remove_from_diagram", "removeFromDiagram", {"diagram": "[SDFB] X", "elements": "A, B"}, ("[SDFB] X", "A, B", "")),
+])
+async def test_step_tools_map_to_java(mock_capella_hands, tool, java, args, expected):
+    """Scenario step and diagram removal tools call Java with arguments in order (numbers as text)."""
+    getattr(mock_capella_hands, java).return_value = "SUCCESS: done."
+    result = await call_tool(tool, args)
+    assert "SUCCESS" in result[0].text
+    getattr(mock_capella_hands, java).assert_called_once_with(*expected)
+
+
+@pytest.mark.asyncio
+async def test_add_block_requires_operator(mock_capella_hands):
+    result = await call_tool("add_block", {"scenario": "S1", "first_step": "2"})
+    assert "operator" in result[0].text
+    mock_capella_hands.addBlock.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_add_message_requires_lifelines(mock_capella_hands):
+    result = await call_tool("add_message", {"scenario": "S1", "from": "BMS"})
+    assert "to" in result[0].text
+    mock_capella_hands.addMessage.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_create_data_flow_diagram_boolean_becomes_text(mock_capella_hands):
+    mock_capella_hands.createDataFlowDiagram.return_value = "SUCCESS: Created data flow diagram '[SDFB] Root'."
+    await call_tool("create_data_flow_diagram", {"functions": "A, B", "include_exchanges": False})
+    mock_capella_hands.createDataFlowDiagram.assert_called_once_with("", "A, B", "", "", "false")

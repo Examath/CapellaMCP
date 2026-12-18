@@ -1,5 +1,5 @@
 py4j==0.10.9.7
-mcp
+mcp<2  # server uses the 1.x low-level Server decorator API
 pytest
 pytest-asyncio
 flask

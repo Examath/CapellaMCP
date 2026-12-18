@@ -33,11 +33,19 @@ class Executor:
         Type-safe argument extractor.
         - Boolean params (skip_refresh) default to False, not "".
         - All other params default to "" (safe for Java String).
+        - Numbers and booleans in other params become text, since every Java entry
+          method takes Strings (e.g. limit=50, include_exchanges=false).
+          (2026-12-18, Claude Opus 5.5)
         """
         _BOOLEAN_KEYS = {"skip_refresh"}
         val = args.get(key)
         if val is None:
             return False if key in _BOOLEAN_KEYS else ""
+        if key not in _BOOLEAN_KEYS:
+            if isinstance(val, bool):
+                return "true" if val else "false"
+            if isinstance(val, (int, float)):
+                return str(val)
         return val
 
     async def execute(self, plan: ExecutionPlan) -> str:

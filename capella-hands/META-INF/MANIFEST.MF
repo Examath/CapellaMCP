@@ -1,6 +1,6 @@
 Manifest-Version: 1.0
 Bundle-ManifestVersion: 2
-Bundle-Name: Capella MCP Hands
+Bundle-Name: Day Zero (Capella MCP Hands)
 Bundle-SymbolicName: org.capella.mcp.hands;singleton:=true
 Bundle-Version: 1.0.0.qualifier
 Bundle-Activator: org.capella.mcp.hands.Activator

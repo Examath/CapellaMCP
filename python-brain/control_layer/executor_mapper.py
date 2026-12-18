@@ -22,7 +22,7 @@ TOOL_TO_JAVA_METHOD = {
     "create_capability": ("createCapability", ["name"]),
     "involve_actor_in_capability": ("involveActorInCapability", ["capability_name", "actor_name"]),
     "create_mission": ("createMission", ["name", "capabilityName"]),
-    "create_scenario": ("createScenario", ["capabilityName", "scenarioName"]),
+    "create_scenario": ("createScenario", ["capabilityName", "scenarioName", "kind", "layer"]),
     
     # LA Layer
     "create_logical_component": ("createLogicalComponent", ["name"]),
@@ -49,8 +49,8 @@ TOOL_TO_JAVA_METHOD = {
     "realize_logical_component": ("realizeLogicalComponent", ["physical_component_name", "logical_component_name"]),
     
     # Cross cutting
-    "create_functional_exchange": ("createFunctionalExchange", ["source_function_name", "target_function_name", "name"]),
-    "create_component_exchange": ("createComponentExchange", ["source_component_name", "target_component_name", "name"]),
+    "create_functional_exchange": ("createFunctionalExchange", ["source_function_name", "target_function_name", "name", "layer"]),
+    "create_component_exchange": ("createComponentExchange", ["source_component_name", "target_component_name", "name", "layer"]),
     "set_component_exchange_kind": ("setComponentExchangeKind", ["exchange_name", "kind_literal"]),
     "transition_entire_layer": ("transitionEntireLayer", ["direction"]),
     "allocate_functional_exchange": ("allocateFunctionalExchangeToComponentExchange", ["functional_exchange_name", "component_exchange_name"]),
@@ -61,6 +61,33 @@ TOOL_TO_JAVA_METHOD = {
     # Security-Scoped Model Cleanup
     "delete_orphaned_element": ("deleteOrphanedElement", ["element_name"]),
     "mark_as_deprecated":      ("markAsDeprecated",      ["element_name"]),
+
+    # Generic element access (added 2026-12-14, Claude Opus 5.5)
+    "find_elements":  ("findElements",  ["query", "layer", "type"]),
+    "get_element":    ("getElement",    ["element_name", "layer", "type"]),
+    "rename_element": ("renameElement", ["element_name", "new_name", "layer", "type"]),
+    "set_property":   ("setProperty",   ["element_name", "property", "value", "layer", "operation"]),
+    "create_element": ("createElement", ["type", "name", "parent", "layer", "feature"]),
+
+    # Reading diagrams, capabilities, requirements, states, scenarios (added 2026-12-18, Claude Opus 5.5)
+    "list_diagrams":      ("listDiagrams",     ["layer", "type", "target"]),
+    "read_diagram":       ("readDiagram",      ["name"]),
+    "read_capability":    ("readCapability",   ["name", "layer"]),
+    "read_mission":       ("readMission",      ["name"]),
+    "read_requirements":  ("readRequirements", ["query", "element", "module", "limit"]),
+    "read_state_machine": ("readStateMachine", ["name", "layer"]),
+    "read_scenario":      ("readScenario",     ["name", "layer"]),
+
+    # Data flow diagrams and scenario editing (added 2026-12-18, Claude Opus 5.5)
+    "create_data_flow_diagram": ("createDataFlowDiagram", ["name", "functions", "target", "layer", "include_exchanges"]),
+    "add_lifeline":             ("addLifeline",           ["scenario", "element"]),
+    "add_message":              ("addMessage",            ["scenario", "from", "to", "exchange", "name", "kind", "before_step"]),
+    "add_state_or_function":    ("addStateOrFunction",    ["scenario", "lifeline", "element", "before_step"]),
+    "add_block":                ("addBlock",              ["scenario", "operator", "first_step", "last_step", "guards", "operand_starts", "lifelines"]),
+    "delete_scenario_step":     ("deleteScenarioStep",    ["scenario", "step"]),
+    "move_scenario_step":       ("moveScenarioStep",      ["scenario", "step", "before_step"]),
+    "remove_from_diagram":      ("removeFromDiagram",     ["diagram", "elements", "mode"]),
+    "create_scenario_diagram":  ("createScenarioDiagram", ["scenario", "name"]),
 
     # NOTE: begin_batch, end_batch, force_end_batch are intercepted by the
     # ControlLayerEngine BEFORE reaching the Executor. No Java mapping needed.

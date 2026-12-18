@@ -39,6 +39,23 @@ public class InterconnectivityDelegator {
 
     public String createFunctionalExchange(final String sourceFunctionName,
             final String targetFunctionName, final String exchangeName) {
+        return createFunctionalExchange(sourceFunctionName, targetFunctionName, exchangeName, "");
+    }
+
+    /**
+     * Creates a functional exchange between two functions.
+     * (layer option added 2026-12-18, Claude Opus 5.5)
+     *
+     * @param sourceFunctionName source function name or id
+     * @param targetFunctionName target function name or id
+     * @param exchangeName       exchange name
+     * @param layer              "OA", "SA", "LA" or "PA" to look both functions up in that layer only
+     *                           (needed once transitions have copied names into several layers);
+     *                           blank keeps the original SA, then LA, then PA search by exact name
+     * @return SUCCESS/ERROR text
+     */
+    public String createFunctionalExchange(final String sourceFunctionName,
+            final String targetFunctionName, final String exchangeName, final String layer) {
         try {
             final org.eclipse.sirius.business.api.session.Session session = SessionHelper.getActiveSession();
             if (session == null)
@@ -54,10 +71,15 @@ public class InterconnectivityDelegator {
                                             .findProject(session);
 
                                     // Find source and target functions across SA and LA layers
-                                    org.polarsys.capella.core.data.fa.AbstractFunction sourceFunc = ModelHelper
-                                            .findAbstractFunctionInProject(project, sourceFunctionName);
-                                    org.polarsys.capella.core.data.fa.AbstractFunction targetFunc = ModelHelper
-                                            .findAbstractFunctionInProject(project, targetFunctionName);
+                                    String[] lookupErr = new String[1];
+                                    org.polarsys.capella.core.data.fa.AbstractFunction sourceFunc =
+                                            findFunction(project, sourceFunctionName, layer, lookupErr);
+                                    org.polarsys.capella.core.data.fa.AbstractFunction targetFunc =
+                                            findFunction(project, targetFunctionName, layer, lookupErr);
+                                    if (lookupErr[0] != null) {
+                                        result[0] = lookupErr[0];
+                                        return;
+                                    }
 
                                     if (sourceFunc == null) {
                                         result[0] = "ERROR: Source function '" + sourceFunctionName + "' not found.";
@@ -71,10 +93,10 @@ public class InterconnectivityDelegator {
                                     // Create output port on source, input port on target
                                     org.polarsys.capella.core.data.fa.FunctionOutputPort fop = ModelHelper
                                             .getOrCreateFunctionOutputPort(sourceFunc,
-                                                    "out_" + sourceFunctionName);
+                                                    "out_" + sourceFunc.getName());
                                     org.polarsys.capella.core.data.fa.FunctionInputPort fip = ModelHelper
                                             .getOrCreateFunctionInputPort(targetFunc,
-                                                    "in_" + targetFunctionName);
+                                                    "in_" + targetFunc.getName());
 
                                     // Create the FunctionalExchange
                                     org.polarsys.capella.core.data.fa.FunctionalExchange fe = org.polarsys.capella.core.data.fa.FaFactory.eINSTANCE
@@ -150,6 +172,17 @@ public class InterconnectivityDelegator {
 
     public String createComponentExchange(final String sourceComponentName,
             final String targetComponentName, final String exchangeName) {
+        return createComponentExchange(sourceComponentName, targetComponentName, exchangeName, "");
+    }
+
+    /**
+     * @param layer "SA", "LA" or "PA" to look up both endpoints in that layer only
+     *              (needed once transitions have copied the same names into several layers);
+     *              blank keeps the original LA, then SA, then PA search order.
+     */
+    public String createComponentExchange(final String sourceComponentName,
+            final String targetComponentName, final String exchangeName, final String layer) {
+        final String forcedLayer = layer == null ? "" : layer.trim().toUpperCase();
         try {
             final org.eclipse.sirius.business.api.session.Session session = SessionHelper.getActiveSession();
             if (session == null)
@@ -188,7 +221,16 @@ public class InterconnectivityDelegator {
                                     // Choose one architecture layer for BOTH endpoints to avoid cross-layer links.
                                     org.polarsys.capella.core.data.cs.Component srcComp = null;
                                     org.polarsys.capella.core.data.cs.Component tgtComp = null;
-                                    if (srcInLA != null || tgtInLA != null) {
+                                    if (forcedLayer.equals("SA")) {
+                                        srcComp = srcInSA;
+                                        tgtComp = tgtInSA;
+                                    } else if (forcedLayer.equals("LA")) {
+                                        srcComp = srcInLA;
+                                        tgtComp = tgtInLA;
+                                    } else if (forcedLayer.equals("PA")) {
+                                        srcComp = srcInPA;
+                                        tgtComp = tgtInPA;
+                                    } else if (srcInLA != null || tgtInLA != null) {
                                         srcComp = srcInLA;
                                         tgtComp = tgtInLA;
                                     } else if (srcInSA != null || tgtInSA != null) {
@@ -205,12 +247,12 @@ public class InterconnectivityDelegator {
 
                                     if (srcComp == null) {
                                         result[0] = "ERROR: Source component '" + sourceComponentName
-                                                + "' not found in selected architecture layer.";
+                                                + "' not found in " + (forcedLayer.isEmpty() ? "selected architecture layer" : forcedLayer) + ".";
                                         return;
                                     }
                                     if (tgtComp == null) {
                                         result[0] = "ERROR: Target component '" + targetComponentName
-                                                + "' not found in selected architecture layer.";
+                                                + "' not found in " + (forcedLayer.isEmpty() ? "selected architecture layer" : forcedLayer) + ".";
                                         return;
                                     }
 
@@ -452,5 +494,26 @@ public class InterconnectivityDelegator {
         } catch (Exception e) {
             return "ERROR: " + e.getMessage();
         }
+    }
+
+    /**
+     * Finds a function by exact name (or id) for createFunctionalExchange.
+     *
+     * @param layer blank for the original whole-model search; otherwise only that layer, and the
+     *              name must be unique there
+     * @param err   receives an ambiguity error, if any
+     */
+    private static org.polarsys.capella.core.data.fa.AbstractFunction findFunction(
+            org.polarsys.capella.core.data.capellamodeller.Project project, String name, String layer, String[] err) {
+        if (layer == null || layer.trim().isEmpty()) {
+            return ModelHelper.findAbstractFunctionInProject(project, name);
+        }
+        java.util.List<org.eclipse.emf.ecore.EObject> hits =
+                ElementDelegator.find(project, name, layer.trim(), "AbstractFunction");
+        if (hits.size() > 1 && err[0] == null) {
+            err[0] = "ERROR: '" + name + "' matches several functions in " + layer + ". Pass the id: "
+                    + ElementDelegator.listLabels(hits);
+        }
+        return hits.size() == 1 ? (org.polarsys.capella.core.data.fa.AbstractFunction) hits.get(0) : null;
     }
 }

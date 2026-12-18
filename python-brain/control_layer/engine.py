@@ -48,6 +48,13 @@ class ControlLayerEngine:
         # Resets on create_project or open_session.
         self._session: Dict[str, Set[str]] = self._empty_session()
 
+    # Read-only tools never count towards the 3-failure lockout: their errors
+    # (not found, ambiguous name) are answers, not a runaway loop.
+    _NO_LOCKOUT_TOOLS = frozenset({"find_elements", "get_element", "get_model_elements",
+                                   "get_model_info", "list_sessions", "validate_model", "ping",
+                                   "list_diagrams", "read_diagram", "read_capability", "read_mission",
+                                   "read_requirements", "read_state_machine", "read_scenario"})
+
     # ── SESSION STATE HELPERS ─────────────────────────────────────────────────
 
     def _empty_session(self) -> Dict[str, Set[str]]:
@@ -81,7 +88,9 @@ class ControlLayerEngine:
         }
 
     def _reset_session(self):
+        import time as _t
         self._session = self._empty_session()
+        self._session["reset_at"] = _t.strftime("%H:%M:%S")
         print("[CONTROL LAYER] 🔄 Session state reset.", file=sys.stderr)
 
     def _track_call(self, tool_name: str, success: bool):
@@ -90,6 +99,8 @@ class ControlLayerEngine:
         counts[tool_name] = counts.get(tool_name, 0) + 1
 
         failures = self._session["consecutive_failures"]
+        if tool_name in self._NO_LOCKOUT_TOOLS:
+            return
         if success:
             failures[tool_name] = 0   # reset streak on success
         else:
@@ -155,7 +166,7 @@ class ControlLayerEngine:
             fn = arguments.get("function_name") or arguments.get("name", "")
             if fn: self._session["created_physical_functions"].add(fn)
         if tool_name == "create_logical_component" and name: self._session["created_logical_components"].add(name)
-        if tool_name == "create_component_exchange":
+        if tool_name == "create_component_exchange" and str(arguments.get("layer", "")).upper() not in ("SA", "PA"):
             self._session["la_exchanges_created"] = True
         if tool_name == "allocate_logical_function":
             comp = arguments.get("component_name", "")
@@ -261,7 +272,9 @@ class ControlLayerEngine:
             return (
                 f"ABORT: '{tool_name}' has failed {failures} times in a row. "
                 f"Stop calling this tool. Re-evaluate your plan, check argument names, "
-                f"and ensure all prerequisites are satisfied before trying again."
+                f"and ensure all prerequisites are satisfied before trying again. "
+                f"(Cleared by open_session or create_project; tracker last reset at "
+                f"{s.get('reset_at', 'server start')}.)"
             )
 
         # ══ MEDIUM PRIORITY: Tool call limits (prevent infinite loops) ══════════
@@ -334,8 +347,11 @@ class ControlLayerEngine:
         # (Logical Functions). Blocking it here would prevent SA-phase exchanges from
         # being created, which would cascade into create_sab_diagram being rejected.
         # The M1 fix in _update_session already handles phase-correct tracking.
+        # SA-level component exchanges (layer="SA") are allowed before the transition.
+        sa_exchange = (tool_name == "create_component_exchange"
+                       and str(arguments.get("layer", "")).upper() == "SA")
         if tool_name in ("create_logical_component", "allocate_logical_function",
-                         "create_component_exchange"):
+                         "create_component_exchange") and not sa_exchange:
             if not s["la_work_started"] and s["sa_work_started"]:
                 return (
                     f"PREREQUISITE NOT MET: SA→LA transition has not been done yet. "
